@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Holo-Unix Terminal Interface</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap');
+        
+        /* --- CUSTOMIZABLE HOLO THEME VARIABLES --- */
+        :root {
+            --holo-color: #00ff7f; /* Default Neon Green */
+            --holo-shadow-primary: #00cc66;
+            --holo-border: rgba(0, 255, 127, 0.4);
+            --holo-box-shadow: rgba(0, 255, 127, 0.5);
+            --default-font-size: text-sm; /* Default text size class */
+        }
+        
+        /* Custom styles for the holo/neon effect */
+        body {
+            font-family: 'Space Mono', monospace;
+            background-color: #0d1117; /* Very dark background */
+        }
+        
+        .terminal-text {
+            color: var(--holo-color);
+            /* Apply glow effect using the custom properties */
+            text-shadow: 0 0 5px var(--holo-color), 0 0 10px var(--holo-shadow-primary);
+        }
+        
+        .prompt-input {
+            caret-color: var(--holo-color); /* Cursor color */
+            background-color: transparent;
+            border: none;
+            outline: none;
+            width: 100%;
+            padding: 0;
+            margin: 0;
+            color: var(--holo-color);
+            text-shadow: 0 0 5px var(--holo-color);
+        }
+
+        .terminal-window {
+            height: 95vh;
+            overflow-y: auto;
+            /* Apply border and shadow using the custom properties */
+            border: 2px solid var(--holo-border);
+            box-shadow: 0 0 20px var(--holo-box-shadow);
+            background: rgba(0, 0, 0, 0.8); /* Semi-transparent black */
+        }
+
+        /* Hide scrollbar for aesthetics */
+        .terminal-window::-webkit-scrollbar {
+            width: 0px;
+            background: transparent;
+        }
+
+        /* Blinking cursor effect */
+        .cursor {
+            animation: blink 1s step-start infinite;
+            display: inline;
+            color: var(--holo-color); /* Use holo color for cursor */
+        }
+
+        @keyframes blink {
+            50% { opacity: 0; }
+        }
+    </style>
+</head>
+<body class="flex items-center justify-center p-4">
+
+    <!-- Holo-Unix Terminal Container -->
+    <div class="terminal-window w-full max-w-4xl p-4 rounded-lg flex flex-col">
+        
+        <!-- Output Area -->
+        <pre id="output" class="flex-grow terminal-text text-sm whitespace-pre-wrap"></pre>
+
+        <!-- Input Area -->
+        <!-- Note: text-sm is the initial size class, controlled by fontsize command -->
+        <div id="input-line" class="flex terminal-text text-sm mt-2">
+            <span id="prompt-prefix" class="flex-shrink-0"></span>
+            <input type="text" id="command-input" class="prompt-input flex-grow ml-2" autofocus autocomplete="off">
+            <span id="cursor" class="cursor">█</span>
+        </div>
+
+    </div>
+
+    <script>
+        const output = document.getElementById('output');
+        const input = document.getElementById('command-input');
+        const inputLine = document.getElementById('input-line');
+        const promptPrefix = document.getElementById('prompt-prefix');
+        const cursor = document.getElementById('cursor');
+
+        // --- Core Configuration Variables (Now dynamic) ---
+        const INITIAL_USER = 'root';
+        const INITIAL_HOST = 'holo-unix';
+        const INITIAL_PROMPT_SYMBOL = '#';
+        const RELEASE = 'HOLO-3.14.2';
+
+        let currentHost = INITIAL_HOST;
+        let currentUser = INITIAL_USER;
+        let currentPromptSymbol = INITIAL_PROMPT_SYMBOL;
+        let currentFontSizeClass = 'text-sm';
+        
+        // --- Theme Configuration ---
+        const THEMES = {
+            'green': { color: '#00ff7f', shadow: '#00cc66', border: 'rgba(0, 255, 127, 0.4)', box: 'rgba(0, 255, 127, 0.5)' },
+            'blue': { color: '#00bfff', shadow: '#0099cc', border: 'rgba(0, 191, 255, 0.4)', box: 'rgba(0, 191, 255, 0.5)' },
+            'red': { color: '#ff3366', shadow: '#cc0033', border: 'rgba(255, 51, 102, 0.4)', box: 'rgba(255, 51, 102, 0.5)' },
+            'purple': { color: '#cc99ff', shadow: '#9966cc', border: 'rgba(204, 153, 255, 0.4)', box: 'rgba(204, 153, 255, 0.5)' },
+            'yellow': { color: '#ffff66', shadow: '#cccc33', border: 'rgba(255, 255, 102, 0.4)', box: 'rgba(255, 255, 102, 0.5)' }
+        };
+        let currentTheme = 'green';
+        
+        const BOOT_SEQUENCE = [
+            'System 7000-Holo-Kernel Loading...',
+            'Initializing memory blocks: [██████████] 100%',
+            'Mounting Holographic Filesystem (HFS)... Done.',
+            'Disabling legacy I/O protocols (XQ/32-bit)...',
+            `Welcome to Holo-Unix, Release ${RELEASE}`,
+            'System running in single-user mode.',
+            'Starting core services: errdemon, cron, system-UI...',
+            '------------------------------------------------',
+            `login: ${INITIAL_USER}`,
+            `Authenticating ${INITIAL_USER}... Success.`,
+            'Switched to multi-user mode.',
+            'Type "help" for a list of commands.'
+        ];
+        
+        // Dedicated boot sequence for Developer Mode
+        const DEV_BOOT_SEQUENCE = [
+            'System 7000-Holo-Kernel Loading...',
+            'Initializing memory blocks: [██████████] 100%',
+            '*** CRITICAL WARNING: Developer Mode Activated ***',
+            'Bypassing security checks and integrity locks...',
+            'Mounting Holographic Debug Filesystem (HDFS)... Done.',
+            'Enabling low-level I/O access (XQ/32-bit)...',
+            `Welcome to Holo-Dev-Unix, Release ${RELEASE}`,
+            'System running in privileged-user mode.',
+            'Starting debug services: trace-logger, root-accessd, remote-shell...',
+            '------------------------------------------------',
+            `login: ${INITIAL_USER}`,
+            `Authenticating ${INITIAL_USER}... DEV ACCESS GRANTED.`,
+            'Switched to multi-user mode.',
+            'Type "help" for standard commands or "help_dev" for dev tools.'
+        ];
+
+        // --- Utility Functions ---
+
+        // Helper: Converts hex to RGBA string for shadows/borders
+        const hexToRgba = (hex, alpha) => {
+            hex = hex.replace(/^#/, '');
+            if (hex.length === 3) {
+                hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+            }
+            const r = parseInt(hex.substring(0, 2), 16);
+            const g = parseInt(hex.substring(2, 4), 16);
+            const b = parseInt(hex.substring(4, 6), 16);
+            return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+        }
+
+        // Helper: Dampens (darkens) a hex color for the primary shadow color
+        const dampenHex = (hex, factor = 0.8) => {
+            hex = hex.replace(/^#/, '');
+            if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+
+            let r = parseInt(hex.substring(0, 2), 16);
+            let g = parseInt(hex.substring(2, 4), 16);
+            let b = parseInt(hex.substring(4, 6), 16);
+
+            r = Math.floor(Math.min(255, r * factor));
+            g = Math.floor(Math.min(255, g * factor));
+            b = Math.floor(Math.min(255, b * factor));
+
+            const toHex = (c) => c.toString(16).padStart(2, '0');
+            return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+        }
+
+
+        // Function to change the theme based on the THEMES configuration or a custom hex code
+        const changeTheme = (themeInput) => {
+            const root = document.documentElement;
+            let theme;
+            let themeName;
+
+            // 1. Check for predefined theme names
+            if (THEMES.hasOwnProperty(themeInput)) {
+                theme = THEMES[themeInput];
+                themeName = themeInput;
+            } else {
+                // 2. Check for custom hex code input (e.g., ffffff or #ffffff)
+                let hex = themeInput.startsWith('#') ? themeInput : `#${themeInput}`;
+                
+                // Validate hex format (must be #RRGGBB or #RGB)
+                if (!/^#([0-9A-F]{3}){1,2}$/i.test(hex)) {
+                    return false; // Invalid input
+                }
+
+                // Expand 3-digit hex to 6-digit
+                if (hex.length === 4) {
+                    hex = '#' + hex[1] + hex[1] + hex[2] + hex[2] + hex[3] + hex[3];
+                }
+
+                // Derive holo colors from the custom hex
+                const derivedShadow = dampenHex(hex, 0.8);
+                const derivedBorderRgba = hexToRgba(hex, 0.4);
+                const derivedBoxShadowRgba = hexToRgba(hex, 0.5);
+
+                theme = {
+                    color: hex,
+                    shadow: derivedShadow,
+                    border: derivedBorderRgba,
+                    box: derivedBoxShadowRgba
+                };
+                themeName = hex; // Use the hex code as the 'name' for custom themes
+            }
+            
+            // Apply the theme
+            root.style.setProperty('--holo-color', theme.color);
+            root.style.setProperty('--holo-shadow-primary', theme.shadow);
+            root.style.setProperty('--holo-border', theme.border);
+            root.style.setProperty('--holo-box-shadow', theme.box);
+            currentTheme = themeName;
+            return true;
+        };
+        
+        // Updates the visible command prompt (e.g., root@holo-unix#)
+        const updatePrompt = () => {
+            promptPrefix.textContent = `${currentUser}@${currentHost}${currentPromptSymbol} `;
+        };
+
+        // Function to handle the actual reboot sequence with a target hostname
+        const handleReboot = (targetHost) => {
+            // Display shutdown message
+            output.textContent += `\nSystem shutting down...`;
+            scrollToBottom();
+
+            // Hide input and blur focus
+            inputLine.style.display = 'none';
+            input.blur();
+
+            // Wait 1.5 seconds to simulate shutdown/restart delay
+            setTimeout(() => {
+                output.textContent = 'Restarting Holo-Kernel...\n'; // Display restart message
+                // Set the new configuration
+                currentHost = targetHost;
+                currentPromptSymbol = INITIAL_PROMPT_SYMBOL;
+                currentUser = INITIAL_USER; // Reset user on reboot
+                
+                let bootSequenceToUse = BOOT_SEQUENCE; // Default to standard
+
+                if (targetHost === 'holo.dev') {
+                    output.textContent += 'Developer Mode Activation Initiated...\n';
+                    bootSequenceToUse = DEV_BOOT_SEQUENCE; // Use dev sequence
+                }
+                
+                // Start the boot sequence again using the correct sequence
+                typeBootSequence(bootSequenceToUse);
+            }, 1500); 
+            
+            return '';
+        };
+
+        // --- Developer Commands ---
+        const DEV_COMMANDS = {
+            'help_dev': () => [
+                '*** Holo-Unix Developer Commands (Enabled on holo.dev) ***',
+                '  help_dev       - Show this developer command list.',
+                '  test_net       - Run network diagnostics (Simulated success).',
+                '  debug_proc     - Dump current process list to console.',
+                '  sys_info       - Display detailed system environment data.',
+                '  revert_theme   - Reset the theme to the default "green".',
+                '  flush_cache    - Simulate clearing system caches.',
+                '  dev_reboot     - Restart and enable Developer Mode (sets hostname to holo.dev).'
+            ].join('\n'),
+            
+            'test_net': () => 'Pinging gateway 10.0.0.1... Success (4ms jitter).',
+            
+            'debug_proc': () => {
+                console.log("--- DEBUG PROCESS DUMP ---");
+                console.log("PID 1: kernel_main (Running)");
+                console.log("PID 10: errdemon (Idle)");
+                console.log("PID 15: holo-sh (Running)");
+                return 'Process data dumped to system console.';
+            },
+
+            'sys_info': () => [
+                'Holo-Unix System Information:',
+                '-----------------------------',
+                `Host: ${currentHost}`,
+                `User: ${currentUser}`,
+                `Release: ${RELEASE}`,
+                'Kernel Architecture: x86_64',
+                'Uptime: 0 days, 0 hours, 3 minutes',
+                'Memory: 8192 MB (65% used)',
+                'HFS Status: Active/Protected'
+            ].join('\n'),
+
+            'revert_theme': () => {
+                changeTheme('green');
+                return "Holo-UI theme reverted to default 'green'.";
+            },
+
+            'flush_cache': () => {
+                return [
+                    'Clearing local system cache...',
+                    'Syncing filesystem metadata...',
+                    'Cache clear successful. Freed 12.4 MB.'
+                ].join('\n');
+            },
+            
+            'dev_reboot': () => handleReboot('holo.dev') // Functionality moved to DEV_COMMANDS
+        };
+
+        // --- Standard Commands ---
+        const COMMANDS = {
+            'uname -a': () => `Holo-Unix ${currentHost} ${RELEASE} Fri Nov 22 14:28:00 UTC 2025 x86_64`,
+            
+            'help': () => {
+                let helpMessage = [
+                    'Available commands (Customizable Features are highlighted):',
+                    '  uname -a     - Print system information.',
+                    '  clear        - Clear the terminal screen.',
+                    '  ls           - List contents of the current directory.',
+                    '  whoami       - Print the current user.',
+                    '  echo <text>  - Print text to the screen.',
+                    '  theme <color>- Change the Holo-UI color scheme (name or hex code).',
+                    '  login <user> <host> - Set the current username and hostname.', // UPDATED
+                    '  prompt <char>- Change the prompt symbol (e.g., #, $, >).',
+                    '  fontsize <size> - Change the terminal text size (xs|sm|md|lg|xl).',
+                    '  reboot       - Restart the Holo-Unix system.',
+                    '  help_user    - Show a simplified list of standard commands.',
+                    '  help         - Show this message.'
+                ];
+                
+                // Add conditional dev help hint
+                if (currentHost === 'holo.dev') {
+                    helpMessage.push('');
+                    helpMessage.push('*** Currently in Developer Mode ***');
+                    helpMessage.push('  Type "help_dev" for advanced commands.');
+                }
+
+                return helpMessage.join('\n');
+            },
+
+            // UPDATED COMMAND: help_user
+            'help_user': () => [
+                '*** Holo-Unix Standard Commands (Simplified) ***',
+                '  help_user    - Show this simplified list.',
+                '  clear        - Clear the terminal screen.',
+                '  ls           - List directory contents.',
+                '  whoami       - Print the current user.',
+                '  echo <text>  - Print text to the screen.',
+                '  theme <color>- Change the UI color scheme.',
+                '  login <user> <host> - Set the current username and hostname.', // UPDATED
+                '  reboot       - Restart the system.'
+            ].join('\n'),
+            
+            'ls': () => [
+                '<DIR> bin',
+                '<DIR> etc',
+                '<DIR> home',
+                '      README.txt',
+                '<DIR> usr'
+            ].join('\n'),
+            
+            'whoami': () => currentUser,
+
+            'clear': () => { output.textContent = ''; return ''; },
+
+            'theme': (themeInput) => {
+                const availableThemes = Object.keys(THEMES).join(', ');
+                const usageMessage = `Current theme: ${currentTheme}.\nUsage: theme <${availableThemes} | #RRGGBB | RRGGBB>\nExample: theme blue or theme #ff00ff.`;
+
+                if (!themeInput) {
+                    return usageMessage;
+                }
+                
+                const themeValue = themeInput.toLowerCase(); 
+                
+                if (changeTheme(themeValue)) {
+                    return `Holo-UI theme set to '${currentTheme}'. Enjoy the new visuals.`;
+                } else {
+                    return `Error: Theme or color code '${themeInput}' not recognized or invalid.\n${usageMessage}`;
+                }
+            },
+            
+            // NEW COMMAND: login
+            'login': (user, host) => {
+                if (!user || !host) {
+                    return 'Usage: login <new_user> <new_host>\nExample: login admin mainframe';
+                }
+                
+                if (user.length > 32 || host.length > 32) {
+                    return "Error: Username or hostname too long (max 32 characters).";
+                }
+
+                // Update system state
+                currentUser = user.trim();
+                currentHost = host.trim().toLowerCase(); 
+                updatePrompt();
+
+                let message = `Authentication successful for user '${currentUser}'.\n`;
+                
+                // Check for holo.dev mode activation
+                if (currentHost === 'holo.dev') {
+                    message += 'Hostname updated to holo.dev. Developer Mode Enabled.';
+                } else {
+                    message += `Hostname updated to ${currentHost}.`;
+                }
+
+                return message;
+            },
+
+            'prompt': (newSymbol) => {
+                if (!newSymbol || newSymbol.length > 4) return `Current prompt symbol: ${currentPromptSymbol}\nUsage: prompt <1-4 characters>`;
+                
+                currentPromptSymbol = newSymbol.trim();
+                updatePrompt();
+                return `Prompt symbol set to '${currentPromptSymbol}'`;
+            },
+            
+            'fontsize': (newSize) => {
+                const validSizes = ['xs', 'sm', 'md', 'lg', 'xl'];
+                const size = newSize ? newSize.toLowerCase() : null;
+
+                if (!size || !validSizes.includes(size)) {
+                    return `Current font size: ${currentFontSizeClass}\nUsage: fontsize <${validSizes.join('|')}>`;
+                }
+                
+                // 1. Remove old size class from elements
+                const elements = [output, inputLine];
+                elements.forEach(el => {
+                    validSizes.forEach(s => el.classList.remove(`text-${s}`));
+                });
+                
+                // 2. Add new size class
+                elements.forEach(el => el.classList.add(`text-${size}`));
+                
+                currentFontSizeClass = size;
+                return `Terminal font size set to ${size}.`;
+            },
+            
+            'reboot': () => handleReboot(INITIAL_HOST), // Use the refactored function
+        };
+
+        // Scrolls the output to the bottom
+        const scrollToBottom = () => {
+            const terminalWindow = document.querySelector('.terminal-window');
+            terminalWindow.scrollTop = terminalWindow.scrollHeight;
+        };
+
+        // Simulates the boot sequence typing
+        const typeBootSequence = (sequence = BOOT_SEQUENCE, index = 0) => {
+            if (index < sequence.length) {
+                const line = sequence[index];
+                let charIndex = 0;
+                
+                const typeChar = () => {
+                    if (charIndex < line.length) {
+                        output.textContent += line.charAt(charIndex);
+                        charIndex++;
+                        scrollToBottom();
+                        setTimeout(typeChar, 10); // Typing speed
+                    } else {
+                        output.textContent += '\n'; // Add newline after line is complete
+                        typeBootSequence(sequence, index + 1); // Pass the sequence for the next line
+                    }
+                };
+                typeChar();
+            } else {
+                // Boot sequence finished, show initial prompt
+                inputLine.style.display = 'flex';
+                updatePrompt(); // Set the initial prompt string
+                input.focus();
+            }
+        };
+
+        // Executes a command and returns the result string
+        const executeCommand = (fullCommand) => {
+            const parts = fullCommand.trim().split(/\s+/).filter(p => p.length > 0);
+            const cmd = parts[0];
+            const args = parts.slice(1);
+
+            // If the command is empty (e.g., user just pressed Enter), return an empty string immediately.
+            if (!cmd) {
+                return '';
+            }
+
+            // 1. Check built-in commands
+            if (fullCommand in COMMANDS) {
+                // For exact matches like 'uname -a'
+                return COMMANDS[fullCommand]();
+            } else if (cmd in COMMANDS) {
+                // For commands with arguments like 'echo' or 'theme'
+                return COMMANDS[cmd](...args);
+            } 
+            
+            // 2. Check for Developer Commands
+            const lowercaseCmd = cmd.toLowerCase();
+            if (currentHost === 'holo.dev' && lowercaseCmd in DEV_COMMANDS) {
+                 return DEV_COMMANDS[lowercaseCmd](...args);
+            }
+            
+            // 3. Handle 'echo' separately since it processes arguments
+            if (lowercaseCmd === 'echo') {
+                return args.join(' ');
+            } else if (cmd) {
+                return `holo-sh: command not found: ${cmd}`;
+            }
+            return '';
+        };
+
+        // Handles user input and command execution
+        const handleInput = (event) => {
+            if (event.key === 'Enter') {
+                const command = input.value.trim();
+                
+                // Only print the command to the output if it's not empty (for clean history)
+                if (command) {
+                    output.textContent += `${promptPrefix.textContent}${command}\n`;
+                }
+
+                const result = executeCommand(command);
+                if (result) {
+                    output.textContent += result + '\n';
+                }
+                
+                input.value = ''; // Clear the input field
+                scrollToBottom();
+            }
+        };
+
+
+        // --- Initialization ---
+
+        // Hide input line until boot is complete
+        inputLine.style.display = 'none';
+        
+        // Ensure the initial theme is applied (defaults to green)
+        changeTheme(currentTheme);
+
+
+        // Start the boot sequence simulation
+        window.onload = () => {
+            // Start with the standard boot sequence
+            typeBootSequence(BOOT_SEQUENCE); 
+        };
+
+        // Add event listener for the input field
+        input.addEventListener('keydown', handleInput);
+        
+        // Focus on the input when the body is clicked
+        document.body.addEventListener('click', () => {
+            input.focus();
+        });
+        
+        // Keep the visual cursor (█) tied to the input focus state
+        input.addEventListener('focus', () => {
+            cursor.style.display = 'inline';
+        });
+        
+        input.addEventListener('blur', () => {
+            cursor.style.display = 'none';
+        });
+        
+    </script>
+</body>
+</html>
